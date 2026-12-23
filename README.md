@@ -32,15 +32,16 @@ Set the filter from the player's `filters` payload (Lavalink WebSocket `filters`
 }
 ```
 
-All parameters are optional; the values above are the defaults. `targetLufs` is clamped to -70..0, `maxBoostDb` / `maxCutDb` to 0..40, and `limiterMaxAmplitude` to (0, 1]. Invalid or out-of-range values disable the filter.
+All parameters are optional; the values above are the defaults. `targetLufs` is clamped to -70..0, `maxBoostDb` / `maxCutDb` to 0..40, and `limiterMaxAmplitude` to (0, 1]. Non-finite values, negative `maxBoostDb` / `maxCutDb`, or non-positive `limiterMaxAmplitude` disable the filter; `"enabled": false` also disables it.
 
 ## Behavior
 
 - K-weighting (high-shelf + high-pass biquad) computed for the audio format's sample rate
 - Momentary loudness smoothed with a 400ms time constant
 - Gain smoothed with a 100ms attack (gain reduction) and 500ms release (gain increase)
-- Signals below -70 LUFS hold the current gain (silence is not boosted)
-- Block peak limiter caps output at `limiterMaxAmplitude` with instant attack and 100ms release
+- Signals below -70 LUFS hold the current gain; when audio resumes after silence, gain snaps to the measured target so onsets are not boosted with stale gain
+- Peak limiter caps output at `limiterMaxAmplitude` with instant attack and 100ms release
+- Loudness sums all channels with equal weight (intended for Lavalink's stereo/mono output)
 
 ## License
 

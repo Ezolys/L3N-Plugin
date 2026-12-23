@@ -53,24 +53,51 @@ public class LoudnessNormalizationFilterExtension implements AudioFilterExtensio
     @Nullable
     @Override
     public FloatPcmAudioFilter build(@NotNull JsonElement data, @Nullable AudioDataFormat format, @Nullable FloatPcmAudioFilter output) {
-        if (format == null || output == null || !isEnabled(data)) {
+        if (format == null || output == null || !(data instanceof JsonObject object) || isExplicitlyDisabled(object)) {
             return null;
         }
 
-        JsonObject object = (JsonObject) data;
+        Parameters parameters = parseParameters(object);
+        if (parameters == null) {
+            LOG.warn("Invalid loudnessNormalization parameters, filter disabled: {}", object);
+            return null;
+        }
+
+        return new LoudnessNormalizationFilter(
+                output,
+                format.sampleRate,
+                format.channelCount,
+                parameters.targetLufs(),
+                parameters.maxBoostDb(),
+                parameters.maxCutDb(),
+                parameters.limiterMaxAmplitude());
+    }
+
+    @Override
+    public boolean isEnabled(@NotNull JsonElement data) {
+        if (!(data instanceof JsonObject object)) {
+            return false;
+        }
+        return !isExplicitlyDisabled(object) && parseParameters(object) != null;
+    }
+
+    private static boolean isExplicitlyDisabled(JsonObject object) {
+        JsonElement enabled = object.get("enabled");
+        return enabled instanceof JsonPrimitive
+                && "false".equalsIgnoreCase(((JsonPrimitive) enabled).getContent());
+    }
+
+    @Nullable
+    private static Parameters parseParameters(JsonObject object) {
         float targetLufs = parseFloat(object, "targetLufs", DEFAULT_TARGET_LUFS);
         float maxBoostDb = parseFloat(object, "maxBoostDb", DEFAULT_MAX_BOOST_DB);
         float maxCutDb = parseFloat(object, "maxCutDb", DEFAULT_MAX_CUT_DB);
         float limiterMaxAmplitude = parseFloat(object, "limiterMaxAmplitude", DEFAULT_LIMITER_MAX_AMPLITUDE);
 
         if (!Float.isFinite(targetLufs) || !Float.isFinite(maxBoostDb) || !Float.isFinite(maxCutDb) || !Float.isFinite(limiterMaxAmplitude)) {
-            LOG.warn("Invalid loudnessNormalization parameters, filter disabled: targetLufs={} maxBoostDb={} maxCutDb={} limiterMaxAmplitude={}",
-                    targetLufs, maxBoostDb, maxCutDb, limiterMaxAmplitude);
             return null;
         }
         if (maxBoostDb < 0.0f || maxCutDb < 0.0f || limiterMaxAmplitude <= 0.0f) {
-            LOG.warn("Out-of-range loudnessNormalization parameters, filter disabled: maxBoostDb={} maxCutDb={} limiterMaxAmplitude={}",
-                    maxBoostDb, maxCutDb, limiterMaxAmplitude);
             return null;
         }
 
@@ -79,27 +106,10 @@ public class LoudnessNormalizationFilterExtension implements AudioFilterExtensio
         maxCutDb = Math.min(MAX_GAIN_DB, maxCutDb);
         limiterMaxAmplitude = Math.min(1.0f, limiterMaxAmplitude);
 
-        return new LoudnessNormalizationFilter(
-                output,
-                format.sampleRate,
-                format.channelCount,
-                targetLufs,
-                maxBoostDb,
-                maxCutDb,
-                limiterMaxAmplitude);
+        return new Parameters(targetLufs, maxBoostDb, maxCutDb, limiterMaxAmplitude);
     }
 
-    @Override
-    public boolean isEnabled(@NotNull JsonElement data) {
-        if (!(data instanceof JsonObject)) {
-            return false;
-        }
-        JsonObject object = (JsonObject) data;
-        JsonElement enabled = object.get("enabled");
-        if (enabled instanceof JsonPrimitive && "false".equalsIgnoreCase(((JsonPrimitive) enabled).getContent())) {
-            return false;
-        }
-        return true;
+    private record Parameters(float targetLufs, float maxBoostDb, float maxCutDb, float limiterMaxAmplitude) {
     }
 
     private static float parseFloat(JsonObject object, String key, float defaultValue) {

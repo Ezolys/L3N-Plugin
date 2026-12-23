@@ -43,6 +43,7 @@ public class LoudnessNormalizationFilter implements FloatPcmAudioFilter {
     private final double maxBoostDb;
     private final double maxCutDb;
     private final double maxAmplitude;
+    private final double limiterReleaseAlpha;
 
     private final double shelfB0;
     private final double shelfB1;
@@ -76,6 +77,7 @@ public class LoudnessNormalizationFilter implements FloatPcmAudioFilter {
         this.maxBoostDb = maxBoostDb;
         this.maxCutDb = maxCutDb;
         this.maxAmplitude = maxAmplitude;
+        this.limiterReleaseAlpha = 1.0 - Math.exp(-1.0 / (sampleRate * LIMITER_RELEASE_SECONDS));
 
         double shelfK = Math.tan(Math.PI * SHELF_FREQUENCY / sampleRate);
         double shelfVh = Math.pow(10.0, SHELF_GAIN_DB / 20.0);
@@ -134,44 +136,57 @@ public class LoudnessNormalizationFilter implements FloatPcmAudioFilter {
             framePower += sumSquares / length;
         }
 
-        double powerAlpha = 1.0 - Math.exp(-frameSeconds / POWER_TAU_SECONDS);
-        smoothedPower += (framePower - smoothedPower) * powerAlpha;
+        boolean frameHasSignal = framePower > 0.0
+                && -0.691 + 10.0 * Math.log10(framePower) > SILENCE_LUFS;
+        double previousGainDb = currentGainDb;
+        if (!frameHasSignal) {
+            // Reinitialize on the next audible frame so decaying power cannot raise the gain during silence
+            smoothedPower = 0.0;
+        } else {
+            boolean resumeAfterSilence = smoothedPower <= 0.0;
+            if (resumeAfterSilence) {
+                smoothedPower = framePower;
+            } else {
+                double powerAlpha = 1.0 - Math.exp(-frameSeconds / POWER_TAU_SECONDS);
+                smoothedPower += (framePower - smoothedPower) * powerAlpha;
+            }
 
-        if (smoothedPower > 0.0) {
             double measuredLufs = -0.691 + 10.0 * Math.log10(smoothedPower);
-            if (measuredLufs > SILENCE_LUFS) {
-                double desiredGainDb = targetLufs - measuredLufs;
-                desiredGainDb = Math.max(-maxCutDb, Math.min(maxBoostDb, desiredGainDb));
+            double desiredGainDb = targetLufs - measuredLufs;
+            desiredGainDb = Math.max(-maxCutDb, Math.min(maxBoostDb, desiredGainDb));
+            if (resumeAfterSilence) {
+                // Snap at the silence boundary so onsets are not boosted with stale gain
+                currentGainDb = desiredGainDb;
+                previousGainDb = currentGainDb;
+            } else {
                 double tau = desiredGainDb < currentGainDb ? ATTACK_SECONDS : RELEASE_SECONDS;
                 double gainAlpha = 1.0 - Math.exp(-frameSeconds / tau);
                 currentGainDb += (desiredGainDb - currentGainDb) * gainAlpha;
             }
         }
 
-        float gain = (float) Math.pow(10.0, currentGainDb / 20.0);
-        float peak = 0.0f;
-        for (int channel = 0; channel < channels; channel++) {
-            float[] samples = input[channel];
-            for (int i = offset; i < offset + length; i++) {
-                float value = samples[i] * gain;
-                samples[i] = value;
-                peak = Math.max(peak, Math.abs(value));
-            }
-        }
-
-        if (peak > maxAmplitude) {
-            limiterGain = Math.min(limiterGain, maxAmplitude / peak);
-        } else {
-            double limiterAlpha = 1.0 - Math.exp(-frameSeconds / LIMITER_RELEASE_SECONDS);
-            limiterGain += (1.0 - limiterGain) * limiterAlpha;
-        }
-
-        if (limiterGain < 1.0) {
-            float limiter = (float) limiterGain;
+        double startGain = Math.pow(10.0, previousGainDb / 20.0);
+        double endGain = Math.pow(10.0, currentGainDb / 20.0);
+        double gainStep = (endGain - startGain) / length;
+        double gain = startGain;
+        for (int i = offset; i < offset + length; i++) {
+            gain += gainStep;
+            float framePeak = 0.0f;
             for (int channel = 0; channel < channels; channel++) {
                 float[] samples = input[channel];
-                for (int i = offset; i < offset + length; i++) {
-                    samples[i] *= limiter;
+                float value = (float) (samples[i] * gain);
+                samples[i] = value;
+                framePeak = Math.max(framePeak, Math.abs(value));
+            }
+            if (framePeak > maxAmplitude) {
+                limiterGain = Math.min(limiterGain, (double) maxAmplitude / framePeak);
+            } else {
+                limiterGain += (1.0 - limiterGain) * limiterReleaseAlpha;
+            }
+            if (limiterGain < 1.0) {
+                float limiter = (float) limiterGain;
+                for (int channel = 0; channel < channels; channel++) {
+                    input[channel][i] *= limiter;
                 }
             }
         }

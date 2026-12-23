@@ -1,8 +1,26 @@
+/*
+ * Copyright 2026 Milkeyyy
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package dev.milkeyyy.l3n;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.sedmelluq.discord.lavaplayer.filter.FloatPcmAudioFilter;
+import kotlinx.serialization.json.Json;
 import org.junit.jupiter.api.Test;
 
 class LoudnessNormalizationFilterTest {
@@ -101,5 +119,32 @@ class LoudnessNormalizationFilterTest {
             }
         }
         assertTrue(peak <= 0.95 + 1e-4, "limiter did not cap peak: " + peak);
+    }
+
+    @Test
+    void resumeAfterSilenceSnapsToTarget() throws InterruptedException {
+        Sink sink = new Sink();
+        LoudnessNormalizationFilter filter = createFilter(sink);
+        feedSine(filter, 0.05, 4.0);
+        feedSine(filter, 0.0, 1.0);
+        sink.sumSquares = 0.0;
+        sink.lastPeak = 0.0;
+        sink.samples = 0;
+        feedSine(filter, 0.9, 0.02);
+        double inputRms = 0.9 / Math.sqrt(2.0);
+        assertTrue(sink.rms() < inputRms * 0.5, "expected loud onset to be cut immediately, rms=" + sink.rms());
+        assertTrue(sink.lastPeak < 0.5, "loud onset should not hit limiter, peak=" + sink.lastPeak);
+    }
+
+    @Test
+    void extensionDisablesFilterForInvalidParameters() {
+        LoudnessNormalizationFilterExtension extension = new LoudnessNormalizationFilterExtension();
+        assertTrue(extension.isEnabled(Json.Default.parseToJsonElement("{}")));
+        assertTrue(extension.isEnabled(Json.Default.parseToJsonElement("{\"maxBoostDb\": 100}")));
+        assertFalse(extension.isEnabled(Json.Default.parseToJsonElement("{\"enabled\": false}")));
+        assertFalse(extension.isEnabled(Json.Default.parseToJsonElement("{\"maxBoostDb\": -1}")));
+        assertFalse(extension.isEnabled(Json.Default.parseToJsonElement("{\"limiterMaxAmplitude\": 0}")));
+        assertFalse(extension.isEnabled(Json.Default.parseToJsonElement("{\"targetLufs\": \"abc\"}")));
+        assertFalse(extension.isEnabled(Json.Default.parseToJsonElement("[]")));
     }
 }
