@@ -137,6 +137,19 @@ class LoudnessNormalizationFilterTest {
     }
 
     @Test
+    void quietIntroDoesNotOverboostLoudOnset() throws InterruptedException {
+        Sink sink = new Sink();
+        LoudnessNormalizationFilter filter = createFilter(sink);
+        feedSine(filter, 0.03, 0.5);
+        sink.sumSquares = 0.0;
+        sink.lastPeak = 0.0;
+        sink.samples = 0;
+        feedSine(filter, 0.9, 0.02);
+        assertTrue(sink.rms() < 0.3, "loud onset was over-boosted, rms=" + sink.rms());
+        assertTrue(sink.lastPeak <= 0.95 + 1e-4, "peak exceeded limiter: " + sink.lastPeak);
+    }
+
+    @Test
     void extensionDisablesFilterForInvalidParameters() {
         LoudnessNormalizationFilterExtension extension = new LoudnessNormalizationFilterExtension();
         assertTrue(extension.isEnabled(Json.Default.parseToJsonElement("{}")));

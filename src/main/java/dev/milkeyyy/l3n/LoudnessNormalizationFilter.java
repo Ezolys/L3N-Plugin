@@ -28,6 +28,7 @@ public class LoudnessNormalizationFilter implements FloatPcmAudioFilter {
     private static final double POWER_TAU_SECONDS = 0.4;
     private static final double ATTACK_SECONDS = 0.1;
     private static final double RELEASE_SECONDS = 0.5;
+    private static final double LOUDNESS_GUARD_MARGIN_DB = 1.5;
     private static final double LIMITER_RELEASE_SECONDS = 0.1;
 
     // ITU-R BS.1770 K-weighting parameters (reproduce the standard 48kHz coefficients at 48kHz)
@@ -136,8 +137,10 @@ public class LoudnessNormalizationFilter implements FloatPcmAudioFilter {
             framePower += sumSquares / length;
         }
 
-        boolean frameHasSignal = framePower > 0.0
-                && -0.691 + 10.0 * Math.log10(framePower) > SILENCE_LUFS;
+        double frameLufs = framePower > 0.0
+                ? -0.691 + 10.0 * Math.log10(framePower)
+                : Double.NEGATIVE_INFINITY;
+        boolean frameHasSignal = frameLufs > SILENCE_LUFS;
         double previousGainDb = currentGainDb;
         if (!frameHasSignal) {
             // Reinitialize on the next audible frame so decaying power cannot raise the gain during silence
@@ -162,6 +165,14 @@ public class LoudnessNormalizationFilter implements FloatPcmAudioFilter {
                 double tau = desiredGainDb < currentGainDb ? ATTACK_SECONDS : RELEASE_SECONDS;
                 double gainAlpha = 1.0 - Math.exp(-frameSeconds / tau);
                 currentGainDb += (desiredGainDb - currentGainDb) * gainAlpha;
+            }
+
+            // Instant-attack guard so a sudden loud frame cannot stay over-boosted during the slow attack
+            double guardGainDb = targetLufs + LOUDNESS_GUARD_MARGIN_DB - frameLufs;
+            guardGainDb = Math.max(-maxCutDb, Math.min(maxBoostDb, guardGainDb));
+            if (currentGainDb > guardGainDb) {
+                currentGainDb = guardGainDb;
+                previousGainDb = currentGainDb;
             }
         }
 

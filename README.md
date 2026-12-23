@@ -38,7 +38,7 @@ All parameters are optional; the values above are the defaults. `targetLufs` is 
 
 - K-weighting (high-shelf + high-pass biquad) computed for the audio format's sample rate
 - Momentary loudness smoothed with a 400ms time constant
-- Gain smoothed with a 100ms attack (gain reduction) and 500ms release (gain increase)
+- Gain smoothed with a 100ms attack (gain reduction) and 500ms release (gain increase); a per-frame guard immediately reduces gain when a frame would exceed the target by more than 1.5 dB
 - Signals below -70 LUFS hold the current gain; when audio resumes after silence, gain snaps to the measured target so onsets are not boosted with stale gain
 - Peak limiter caps output at `limiterMaxAmplitude` with instant attack and 100ms release
 - Loudness sums all channels with equal weight (intended for Lavalink's stereo/mono output)
