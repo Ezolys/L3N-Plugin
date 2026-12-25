@@ -5,10 +5,10 @@ plugins {
 }
 
 group = "dev.milkeyyy.l3n"
-version = "0.1.0"
+version = System.getenv("VERSION") ?: "0.1.0"
 
 lavalinkPlugin {
-    name = "l3n-plugin"
+    name = "L3N-Plugin"
     apiVersion = libs.versions.lavalink.api
     serverVersion = libs.versions.lavalink.server
 }
